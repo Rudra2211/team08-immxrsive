@@ -111,7 +111,7 @@
       r.checked = r.value === (profile.availability_mode || "active");
     });
     $("confirm_availability").checked = false;
-    const when = profile.availability_confirmed_at ? new Date(profile.availability_confirmed_at).toLocaleDateString() : "never";
+    const when = profile.availability_confirmed_at ? calendarDate(profile.availability_confirmed_at) : "never";
     $("confirmed-text").textContent =
       profile.talent_state === "needs_reconfirmation"
         ? `Your availability was last confirmed ${when}. Employers do not see it as current until you reconfirm it and save.`
