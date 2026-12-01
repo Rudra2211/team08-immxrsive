@@ -14,6 +14,22 @@ const allowedOrigins = (process.env.CORS_ORIGIN || "")
 // credentials:true is required for the session cookie to survive the
 // frontend/backend origin split on Render (R2.01).
 app.use(cors({ origin: allowedOrigins.length ? allowedOrigins : true, credentials: true }));
+// Issue #4 — the session cookie must be SameSite=None (two Render hosts), so a
+// browser would attach it to a form posted from any site. Refuse a
+// state-changing request that a browser marks as coming from another origin.
+// Requests with no Origin/Referer (curl, server-to-server) carry no cookie
+// a third-party page could abuse, so they pass.
+const ownOrigins = allowedOrigins.map((o) => o.replace(/\/+$/, ""));
+app.use((req, res, next) => {
+  if (["GET", "HEAD", "OPTIONS"].includes(req.method) || !ownOrigins.length) return next();
+  let origin = req.get("origin");
+  if (!origin && req.get("referer")) {
+    try { origin = new URL(req.get("referer")).origin; } catch { origin = "invalid"; }
+  }
+  if (!origin && req.get("sec-fetch-site") === "cross-site") origin = "cross-site";
+  if (!origin || ownOrigins.includes(origin)) return next();
+  res.status(403).json({ error: "This request did not come from the ImmXrsive site." });
+});
 app.use(express.json({ limit: "2mb" })); // the scale fixture is ~110 KB
 // F.32 — every 5xx is recorded (method, path, status, time; no bodies, no
 // cookies) so staff can investigate without a server shell.
@@ -149,6 +165,8 @@ app.get("/api/students", async (req, res) => {
     // currently available; Showcase Only and stale profiles never match.
     where.push(`s.availability_mode = 'active'`);
     where.push(`s.availability_confirmed_at > NOW() - INTERVAL '365 days'`);
+    // Issue #2 — availability the student hid is not used to match them either.
+    where.push(`(s.visibility->>'availability') IS DISTINCT FROM 'false'`);
     where.push(`EXISTS (
       SELECT 1 FROM student_availability sa
       WHERE sa.student_id = s.id AND sa.value = ANY(${p}::text[])
@@ -162,6 +180,11 @@ app.get("/api/students", async (req, res) => {
   if (req.query.talent === "active" || req.query.talent === "showcase") {
     params.push(req.query.talent);
     where.push(`s.availability_mode = $${params.length}`);
+    // Issue #3 — "Active Talent only" uses the same 365-day freshness rule as
+    // talentState(), so a profile needing reconfirmation never matches.
+    if (req.query.talent === "active") {
+      where.push(`s.availability_confirmed_at > NOW() - INTERVAL '365 days'`);
+    }
   }
 
   // F.28 — the directory is paged, so the first load is the same size whether
@@ -173,7 +196,7 @@ app.get("/api/students", async (req, res) => {
   const sql = `
     SELECT
       s.id, s.name, s.headline, s.program, s.status, s.links,
-      s.availability_mode, s.availability_confirmed_at,
+      s.availability_mode, s.availability_confirmed_at, s.visibility,
       COUNT(*) OVER()::int AS total_count,
       COALESCE((SELECT ARRAY_AGG(ss.skill_name ORDER BY ss.skill_name)
                 FROM student_skills ss WHERE ss.student_id = s.id), '{}') AS skills,
@@ -202,9 +225,15 @@ app.get("/api/students", async (req, res) => {
     res.set("X-Total-Count", String(total));
     res.set("Access-Control-Expose-Headers", "X-Total-Count");
     res.json(
-      r.rows.map(({ total_count, availability_mode, availability_confirmed_at, ...row }) => {
+      r.rows.map(({ total_count, availability_mode, availability_confirmed_at, visibility, links, availability, ...row }) => {
         const t = talentState({ availability_mode, availability_confirmed_at });
-        return { ...row, ...t, availability: t.talent_state === "active" ? row.availability : [] };
+        // Issue #2 — the same R2.19 rule as publicView(): a field the student
+        // hid is absent from the directory too, not only from the profile page.
+        const vis = visibility || {};
+        const out = { ...row, ...t };
+        if (vis.links !== false) out.links = links || {};
+        if (vis.availability !== false) out.availability = t.talent_state === "active" ? availability : [];
+        return out;
       })
     );
   } catch (err) {
