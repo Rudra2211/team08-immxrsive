@@ -102,11 +102,23 @@ function mergedNotice(root) {
     text: "The page you followed was combined with this one by ImmXrsive staff, so you have been brought here." }));
 }
 
+/**
+ * Issue #5 — a date-only value (legacy imports store it as midnight UTC) is a
+ * calendar date, not a moment, so it is shown without shifting it into the
+ * visitor's time zone. A real timestamp still shows in local time.
+ */
+function calendarDate(iso) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const dateOnly = d.getUTCHours() === 0 && d.getUTCMinutes() === 0 && d.getUTCSeconds() === 0 && d.getUTCMilliseconds() === 0;
+  return d.toLocaleDateString(undefined, dateOnly ? { timeZone: "UTC" } : {});
+}
+
 /** F.13, F.14 — job-seeking availability is shown only when it is current. */
 function availabilityText(s) {
   if (s.talent_state === "showcase") return "Showcase Only — not currently seeking opportunities";
   if (s.talent_state === "needs_reconfirmation") {
-    const d = s.availability_confirmed_at ? new Date(s.availability_confirmed_at).toLocaleDateString() : "never";
+    const d = s.availability_confirmed_at ? calendarDate(s.availability_confirmed_at) : "never";
     return `Not recently confirmed (last confirmed: ${d})`;
   }
   return (s.availability || []).map(titleCase).join(", ") || "Not stated";
