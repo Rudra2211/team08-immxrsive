@@ -10,7 +10,7 @@ Order: **Rudra (turn 1) → Nihar (turn 2) → Hemil (turn 3)**.
 
 ---
 
-## Turn 1 — Rudra · deploy the release
+## Turn 1 — Rudra - deploy the release
 
 ### 1.1 Get the code into the repository
 
